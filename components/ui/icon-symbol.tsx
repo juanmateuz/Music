@@ -24,6 +24,8 @@ const MAPPING = {
   eye: "visibility",
   "play.fill": "play-arrow",
   "pause.fill": "pause",
+  "backward.end.fill": "skip-previous",
+  "forward.end.fill": "skip-next",
   "speaker.wave.2.fill": "volume-up",
   "speaker.slash.fill": "volume-off",
   "arrow.up.left.and.arrow.down.right": "fullscreen",

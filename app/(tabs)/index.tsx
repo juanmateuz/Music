@@ -51,7 +51,7 @@ const TRACK_ROW_HEIGHT_CAR = 86;
 const TRACK_ROW_GAP = 7;
 const LIST_PADDING_TOP = 18;
 
-const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle, sticky = false, onClose, onEnded }: { videoId: string; source: string; title: string; subtitle: string; sticky?: boolean; onClose: () => void; onEnded: () => void }) {
+const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle, sticky = false, onClose, onEnded, onPrevious, onNext }: { videoId: string; source: string; title: string; subtitle: string; sticky?: boolean; onClose: () => void; onEnded: () => void; onPrevious: () => void; onNext: () => void }) {
   const { palette } = useAccentTheme();
   const [controlsVisible, setControlsVisible] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<VideoSpeed>(1);
@@ -417,13 +417,31 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle
         </View>
         {controlsVisible && (
           <View style={styles.videoOverlayControls} pointerEvents="box-none">
-            <Pressable
-              accessibilityLabel={isPlaying ? "Pausar video" : "Reproducir video"}
-              onPress={() => isPlaying ? player.pause() : player.play()}
-              style={[styles.videoOverlayPlay, { backgroundColor: palette.primary }]}
-            >
-              <IconSymbol name={isPlaying ? "pause.fill" : "play.fill"} size={21} color="#10141B" />
-            </Pressable>
+            <View style={[styles.videoOverlayRow, minimized && styles.videoOverlayRowMini]} pointerEvents="box-none">
+              <Pressable
+                accessibilityLabel="Video anterior"
+                hitSlop={8}
+                onPress={() => { showControls(); onPrevious(); }}
+                style={({ pressed }) => [styles.videoOverlaySkip, minimized && styles.videoOverlaySkipMini, pressed && styles.pressed]}
+              >
+                <IconSymbol name="backward.end.fill" size={minimized ? 18 : 24} color="#FFFFFF" />
+              </Pressable>
+              <Pressable
+                accessibilityLabel={isPlaying ? "Pausar video" : "Reproducir video"}
+                onPress={() => isPlaying ? player.pause() : player.play()}
+                style={[styles.videoOverlayPlay, minimized && styles.videoOverlayPlayMini, { backgroundColor: palette.primary }]}
+              >
+                <IconSymbol name={isPlaying ? "pause.fill" : "play.fill"} size={minimized ? 17 : 21} color="#10141B" />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Video siguiente"
+                hitSlop={8}
+                onPress={() => { showControls(); onNext(); }}
+                style={({ pressed }) => [styles.videoOverlaySkip, minimized && styles.videoOverlaySkipMini, pressed && styles.pressed]}
+              >
+                <IconSymbol name="forward.end.fill" size={minimized ? 18 : 24} color="#FFFFFF" />
+              </Pressable>
+            </View>
             {seekFeedback && (
               <View style={[styles.videoSeekFeedback, seekFeedback === "back" ? styles.videoSeekFeedbackLeft : styles.videoSeekFeedbackRight]}>
                 <Text style={[styles.videoSeekFeedbackText, { color: palette.primary }]}>{seekFeedback === "back" ? "−10" : "+10"}</Text>
@@ -798,19 +816,22 @@ export default function HomeScreen() {
     if (!target) return;
     moveLibraryItem(id, target.id);
   }, [moveLibraryItem, tracks]);
-  const playNextVideo = useCallback(() => {
+  // Avanza o retrocede entre videos. "automatic" = llamado al terminar un video (respeta
+  // repetir); con los botones siempre se puede dar la vuelta a la lista.
+  const stepVideo = useCallback((direction: -1 | 1, automatic: boolean) => {
     const queuedVideos = queueItems.filter((item) => item.kind === "video");
     const videos = queuedVideos.length ? queuedVideos : tracks.filter((item) => item.kind === "video");
     if (!videos.length || !selected) return;
     const currentIndex = videos.findIndex((item) => item.id === selected.id);
-    let nextIndex = shuffle && videos.length > 1
+    let nextIndex = direction === 1 && shuffle && videos.length > 1
       ? Math.floor(Math.random() * (videos.length - 1))
-      : currentIndex + 1;
-    if (shuffle && videos.length > 1 && nextIndex >= currentIndex) nextIndex += 1;
+      : currentIndex + direction;
+    if (direction === 1 && shuffle && videos.length > 1 && nextIndex >= currentIndex) nextIndex += 1;
     if (nextIndex >= videos.length) {
-      if (repeatMode !== "all") { setCoverAccent(null); return; }
+      if (automatic && repeatMode !== "all") { setCoverAccent(null); return; }
       nextIndex = 0;
     }
+    if (nextIndex < 0) nextIndex = videos.length - 1;
     const next = videos[nextIndex];
     if (!next) return;
     setSelectedId(next.id);
@@ -819,6 +840,9 @@ export default function HomeScreen() {
     setClosedVideoId(null);
     markPlayed(next.id);
   }, [markPlayed, queueItems, repeatMode, selected, setCoverAccent, setCurrentPlayingId, shuffle, tracks]);
+  const playNextVideo = useCallback(() => stepVideo(1, true), [stepVideo]);
+  const skipToNextVideo = useCallback(() => stepVideo(1, false), [stepVideo]);
+  const skipToPreviousVideo = useCallback(() => stepVideo(-1, false), [stepVideo]);
   useEffect(() => {
     if (playerStateReady && !queueIds.length && tracks.length) setQueueIds(tracks.map((item) => item.id));
   }, [playerStateReady, queueIds.length, tracks]);
@@ -899,11 +923,18 @@ export default function HomeScreen() {
   const cycleRepeat = () => setRepeatMode((current) => current === "off" ? "all" : current === "all" ? "one" : "off");
 
   const playRelative = (direction: -1 | 1) => {
-    if (!queueItems.length) return;
-    const currentIndex = queueItems.findIndex((item) => item.id === selected?.id);
-    const nextIndex = (currentIndex + direction + queueItems.length) % queueItems.length;
-    const next = queueItems[nextIndex];
-    if (!next || next.kind !== "audio") return;
+    // Con un video seleccionado, las flechas de la barra inferior también cambian de video
+    // (antes no hacían nada).
+    if (selected?.kind === "video") {
+      stepVideo(direction, false);
+      return;
+    }
+    const audios = queueItems.filter((item) => item.kind === "audio");
+    if (!audios.length) return;
+    const currentIndex = audios.findIndex((item) => item.id === selected?.id);
+    const nextIndex = currentIndex === -1 ? 0 : (currentIndex + direction + audios.length) % audios.length;
+    const next = audios[nextIndex];
+    if (!next) return;
     setSelectedId(next.id);
     setCurrentPlayingId(next.id);
     setCoverAccent(next.accent);
@@ -980,6 +1011,8 @@ export default function HomeScreen() {
             subtitle={selected.folder}
             sticky
             onEnded={playNextVideo}
+            onPrevious={skipToPreviousVideo}
+            onNext={skipToNextVideo}
             onClose={() => { setClosedVideoId(selected.id); setCoverAccent(null); }}
           />
         </View>
@@ -1282,7 +1315,12 @@ const styles = StyleSheet.create({
   videoWindowActions: { position: "absolute", top: 8, right: 8, zIndex: 7, flexDirection: "row", alignItems: "center", gap: 5 },
   videoWindowButton: { width: 29, height: 29, borderRadius: 9, backgroundColor: "rgba(16,20,27,0.86)", alignItems: "center", justifyContent: "center" },
   videoWindowGlyph: { color: "#EAF0F2", fontSize: 15, lineHeight: 17, fontWeight: "900" },
-  videoOverlayPlay: { position: "absolute", left: "50%", top: "50%", marginLeft: -24, marginTop: -24, width: 48, height: 48, borderRadius: 24, backgroundColor: "#BFA7FF", alignItems: "center", justifyContent: "center" },
+  videoOverlayRow: { ...StyleSheet.absoluteFillObject, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 26 },
+  videoOverlayRowMini: { gap: 12 },
+  videoOverlayPlay: { width: 52, height: 52, borderRadius: 26, backgroundColor: "#BFA7FF", alignItems: "center", justifyContent: "center" },
+  videoOverlayPlayMini: { width: 38, height: 38, borderRadius: 19 },
+  videoOverlaySkip: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(10, 14, 20, 0.55)", alignItems: "center", justifyContent: "center" },
+  videoOverlaySkipMini: { width: 32, height: 32, borderRadius: 16 },
   videoSeekFeedback: { position: "absolute", top: "50%", marginTop: -22, minWidth: 54, height: 44, borderRadius: 22, backgroundColor: "rgba(16,20,27,0.82)", alignItems: "center", justifyContent: "center" },
   videoSeekFeedbackLeft: { left: 24 },
   videoSeekFeedbackRight: { right: 24 },

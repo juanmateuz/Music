@@ -35,3 +35,8 @@
 - [x] Deslizar para borrar: solo con gesto claramente horizontal hacia la izquierda (antes se activaba al hacer scroll).
 - [x] Video: sigue sonando con la pantalla apagada / en segundo plano, con controles en la notificación.
 - [x] Audio: botones de adelantar/retroceder 10 s en la pantalla de bloqueo.
+
+## v1.4 (dic 2026)
+
+- [x] Botones de video anterior / siguiente junto a pausa (también en la ventana pequeña).
+- [x] Las flechas de la barra inferior ahora también cambian de video y saltan entre audios aunque haya videos en la cola.
