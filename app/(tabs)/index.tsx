@@ -46,7 +46,12 @@ function FolderIcon({ excluded }: { excluded: boolean }) {
   );
 }
 
-const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false, onClose, onEnded }: { videoId: string; source: string; sticky?: boolean; onClose: () => void; onEnded: () => void }) {
+const TRACK_ROW_HEIGHT = 70;
+const TRACK_ROW_HEIGHT_CAR = 86;
+const TRACK_ROW_GAP = 7;
+const LIST_PADDING_TOP = 18;
+
+const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle, sticky = false, onClose, onEnded }: { videoId: string; source: string; title: string; subtitle: string; sticky?: boolean; onClose: () => void; onEnded: () => void }) {
   const { palette } = useAccentTheme();
   const [controlsVisible, setControlsVisible] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<VideoSpeed>(1);
@@ -84,7 +89,11 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
   // Un solo reproductor para todos los videos: al pasar al siguiente se cambia la fuente
   // (player.replace) en vez de destruir y crear otro. Antes, al terminar un video en la
   // ventana pequeña / PiP, el reproductor se destruía y la ventana quedaba en negro.
-  const initialSourceRef = useRef(source);
+  // La fuente lleva título para la notificación multimedia / pantalla de bloqueo.
+  const titleRef = useRef({ title, subtitle });
+  titleRef.current = { title, subtitle };
+  const buildSource = useCallback((uri: string) => ({ uri, metadata: { title: titleRef.current.title, artist: titleRef.current.subtitle } }), []);
+  const initialSourceRef = useRef({ uri: source, metadata: { title, artist: subtitle } });
   const loadedVideoIdRef = useRef(videoId);
   const sourceRef = useRef(source);
   const [loadedSource, setLoadedSource] = useState<string | null>(source);
@@ -94,6 +103,10 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
     instance.muted = false;
     instance.volume = 1;
     instance.audioMixingMode = "doNotMix";
+    // Sigue sonando con la pantalla apagada o la app en segundo plano (útil para cursos,
+    // conferencias o música en video) y muestra controles en la notificación.
+    instance.staysActiveInBackground = true;
+    instance.showNowPlayingNotification = true;
     instance.playbackRate = 1;
     instance.preservesPitch = true;
     instance.play();
@@ -163,14 +176,14 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
     finishHandledRef.current = false;
     retryCountRef.current = 0;
     setLoadedSource(null);
-    player.replace(source);
+    player.replace(buildSource(source));
     player.play();
     // Respaldo por si el evento de carga no llega: si ya está listo, se da por cargado.
     const fallback = setTimeout(() => {
       if (player.status === "readyToPlay") setLoadedSource(source);
     }, 4000);
     return () => clearTimeout(fallback);
-  }, [player, saveVideoPosition, source, videoId]);
+  }, [buildSource, player, saveVideoPosition, source, videoId]);
 
   const scheduleSavePosition = useCallback((position: number) => {
     if (!Number.isFinite(position) || position < 2) return;
@@ -222,10 +235,10 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
 
   const retryVideo = useCallback(() => {
     retryCountRef.current = 0;
-    player.replace(source);
+    player.replace(buildSource(source));
     player.play();
     showControls();
-  }, [player, showControls, source]);
+  }, [buildSource, player, showControls, source]);
 
   useEffect(() => {
     if (status === "readyToPlay") {
@@ -236,11 +249,11 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
     const retryTimer = setInterval(() => {
       if (retryCountRef.current >= 3) return;
       retryCountRef.current += 1;
-      player.replace(source);
+      player.replace(buildSource(source));
       player.play();
     }, status === "error" ? 350 : 8000);
     return () => clearInterval(retryTimer);
-  }, [player, source, status]);
+  }, [buildSource, player, source, status]);
 
   useEffect(() => {
     if (!resumeLoaded || resumeAppliedRef.current || status !== "readyToPlay" || duration <= 0) return;
@@ -493,7 +506,15 @@ const TrackRow = memo(function TrackRow({
   }, [translateX]);
   const swipeResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 7 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
+    // Solo un gesto claramente horizontal (y hacia la izquierda para abrir) activa el borrado.
+    // Antes bastaba un desplazamiento diagonal y, al hacer scroll, una fila se ponía roja.
+    onMoveShouldSetPanResponder: (_, gesture) => {
+      const horizontal = Math.abs(gesture.dx) > 18 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 2.5;
+      return horizontal && (swipeOpen.current || gesture.dx < 0);
+    },
+    onPanResponderTerminationRequest: () => true,
+    onShouldBlockNativeResponder: () => false,
+    onPanResponderGrant: () => setDeleteRevealed(true),
     onPanResponderMove: (_, gesture) => translateX.setValue(clampDeleteSwipe(gesture.dx, swipeOpen.current ? -DELETE_REVEAL_WIDTH : 0)),
     onPanResponderRelease: (_, gesture) => animateSwipe(getDeleteSwipeTarget(gesture.dx, swipeOpen.current ? -DELETE_REVEAL_WIDTH : 0)),
     onPanResponderTerminate: () => animateSwipe(swipeOpen.current ? -DELETE_REVEAL_WIDTH : 0),
@@ -682,7 +703,7 @@ export default function HomeScreen() {
     try {
       const metadata = { title: track.title, artist: track.artist, albumTitle: track.folder };
       if (lockScreenTrackRef.current) player.updateLockScreenMetadata(metadata);
-      else player.setActiveForLockScreen(true, metadata);
+      else player.setActiveForLockScreen(true, metadata, { showSeekForward: true, showSeekBackward: true });
       lockScreenTrackRef.current = track.id;
     } catch {
       // Si el dispositivo no lo soporta, la reproducción sigue igual.
@@ -712,6 +733,14 @@ export default function HomeScreen() {
     if (deferredSortMode === "duration") return b.duration - a.duration;
     return (history.indexOf(a.id) < 0 ? 999 : history.indexOf(a.id)) - (history.indexOf(b.id) < 0 ? 999 : history.indexOf(b.id));
   }), [deferredFilter, deferredFolder, deferredSearch, deferredSortMode, history, libraryView, visibleItems]);
+
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const rowStride = (carMode ? TRACK_ROW_HEIGHT_CAR : TRACK_ROW_HEIGHT) + TRACK_ROW_GAP;
+  const getTrackLayout = useCallback((_: ArrayLike<MediaItem> | null | undefined, index: number) => ({
+    length: rowStride,
+    offset: LIST_PADDING_TOP + headerHeight + rowStride * index,
+    index,
+  }), [headerHeight, rowStride]);
 
   useEffect(() => {
     if (selectedFolder && !visibleFolders.some((folder) => folder.name === selectedFolder)) {
@@ -947,6 +976,8 @@ export default function HomeScreen() {
           <InlineVideo
             videoId={selected.id}
             source={selected.uri}
+            title={selected.title}
+            subtitle={selected.folder}
             sticky
             onEnded={playNextVideo}
             onClose={() => { setClosedVideoId(selected.id); setCoverAccent(null); }}
@@ -961,10 +992,13 @@ export default function HomeScreen() {
         // El VideoView vive fuera de FlatList para que Android no lo virtualice
         // ni recalcule la altura de las canciones al desplazarse.
         removeClippedSubviews={false}
-        initialNumToRender={8}
-        maxToRenderPerBatch={8}
-        windowSize={7}
-        updateCellsBatchingPeriod={24}
+        // Todas las filas miden lo mismo: con getItemLayout el FlatList no tiene que
+        // adivinar alturas y la lista ya no "salta" al desplazarse rápido (bug del video).
+        getItemLayout={getTrackLayout}
+        initialNumToRender={14}
+        maxToRenderPerBatch={12}
+        windowSize={11}
+        updateCellsBatchingPeriod={30}
         contentContainerStyle={styles.content}
         renderItem={({ item, index }) => (
           <TrackRow
@@ -987,7 +1021,7 @@ export default function HomeScreen() {
           />
         )}
         ListHeaderComponent={
-          <>
+          <View onLayout={(event) => { const height = event.nativeEvent.layout.height; if (Math.abs(height - headerHeight) > 0.5) setHeaderHeight(height); }}>
             <View style={styles.header}>
               <View>
                 <Text style={styles.eyebrow}>MI MÚSICA</Text>
@@ -1069,7 +1103,7 @@ export default function HomeScreen() {
                 ))}
               </View>
             </View>
-          </>
+          </View>
         }
         ListFooterComponent={
           <>
@@ -1151,7 +1185,7 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 18, paddingBottom: 28 },
+  content: { paddingTop: LIST_PADDING_TOP, paddingBottom: 28 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 22 },
   eyebrow: { color: "#8D9AAD", fontSize: 11, fontWeight: "800", letterSpacing: 2.3, marginBottom: 8 },
   title: { color: "#F2F5F7", fontSize: 29, lineHeight: 34, fontWeight: "800", letterSpacing: -0.8 },
@@ -1200,12 +1234,12 @@ const styles = StyleSheet.create({
   filterPillActive: { backgroundColor: "#BFA7FF" },
   filterText: { color: "#8090A4", fontSize: 10, fontWeight: "700" },
   filterTextActive: { color: "#10141B" },
-  swipeRow: { position: "relative", overflow: "hidden", borderRadius: 17, marginBottom: 7, backgroundColor: "#D94343" },
+  swipeRow: { position: "relative", overflow: "hidden", borderRadius: 17, marginBottom: TRACK_ROW_GAP },
   deleteReveal: { position: "absolute", top: 0, right: 0, bottom: 0, width: 86, backgroundColor: "#D94343", alignItems: "center", justifyContent: "center", gap: 4 },
   deleteRevealPressed: { backgroundColor: "#B91C1C" },
   deleteRevealText: { color: "#FFFFFF", fontSize: 10, fontWeight: "900" },
-  trackRow: { minHeight: 70, borderRadius: 17, paddingHorizontal: 10, paddingVertical: 9, flexDirection: "row", alignItems: "center", backgroundColor: "#151B24" },
-  trackRowCar: { minHeight: 86, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 19 },
+  trackRow: { height: TRACK_ROW_HEIGHT, borderRadius: 17, paddingHorizontal: 10, paddingVertical: 9, flexDirection: "row", alignItems: "center", backgroundColor: "#151B24" },
+  trackRowCar: { height: TRACK_ROW_HEIGHT_CAR, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 19 },
   trackRowActive: { backgroundColor: "#1D2732" },
   trackArtwork: { width: 49, height: 49, borderRadius: 14, alignItems: "center", justifyContent: "center", marginRight: 12 },
   trackArtworkCar: { width: 61, height: 61, borderRadius: 18, marginRight: 14 },

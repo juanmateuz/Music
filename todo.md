@@ -28,3 +28,10 @@
 - [x] Nombre visible "Mi Música" e ícono nuevo (play + ondas, azul oscuro y cian). El ID interno sigue igual para no perder datos.
 - [x] Escaneo: se descartan archivos de código `.ts` (Android los toma como video), tonos, notificaciones, alarmas, grabaciones, notas de voz, carpetas `Android/` y ocultas, y audios de menos de 30 s. También se limpian de bibliotecas ya guardadas.
 - [x] Video: un solo reproductor que cambia de fuente; al terminar en ventana pequeña o PiP pasa al siguiente sin quedar en negro y conserva el tamaño.
+
+## v1.3 (dic 2026)
+
+- [x] Lista: filas de altura fija + getItemLayout; ya no salta al desplazarse rápido.
+- [x] Deslizar para borrar: solo con gesto claramente horizontal hacia la izquierda (antes se activaba al hacer scroll).
+- [x] Video: sigue sonando con la pantalla apagada / en segundo plano, con controles en la notificación.
+- [x] Audio: botones de adelantar/retroceder 10 s en la pantalla de bloqueo.
