@@ -1,0 +1,92 @@
+# Compila la APK en los servidores de GitHub (gratis, sin cuenta de Expo).
+# Se ejecuta en cada push a main, o a mano desde "Actions" → "Android APK" → "Run workflow".
+#
+# Dónde queda la APK:
+#   1. Releases del repositorio → "APK <número>" (descargable directo desde el teléfono)
+#   2. Rama "apk" → nexo-music.apk (siempre la última)
+#   3. Artifacts de la ejecución → nexo-music-apk
+#
+# Nota: se firma con la clave de depuración de Android. Sirve para instalar en tus teléfonos,
+# NO para Play Store (para eso: EAS → pnpm build:aab).
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Verificar código
+        run: |
+          pnpm check
+          pnpm test
+
+      - name: Generar proyecto Android
+        run: npx expo prebuild -p android --clean --no-install
+
+      - name: Compilar APK
+        working-directory: android
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      - name: Preparar APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/nexo-music.apk
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexo-music-apk
+          path: out/nexo-music.apk
+          retention-days: 30
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: APK ${{ github.run_number }}
+          body: "Nexo Music · compilación automática de ${{ github.sha }}. Firmada con clave de depuración (instalación directa, no Play Store)."
+          files: out/nexo-music.apk
+
+      - name: Guardar en la rama apk
+        run: |
+          cd out
+          git init -q -b apk
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          echo "${{ github.sha }}" > COMMIT
+          git add nexo-music.apk COMMIT
+          git commit -qm "APK ${{ github.run_number }} (${{ github.sha }})"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" apk
