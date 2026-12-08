@@ -40,3 +40,8 @@
 
 - [x] Botones de video anterior / siguiente junto a pausa (también en la ventana pequeña).
 - [x] Las flechas de la barra inferior ahora también cambian de video y saltan entre audios aunque haya videos en la cola.
+
+## v1.5 (dic 2026)
+
+- [x] Personaje animado en la barra inferior (muñeco bailando o cara que cambia de color; tocar para alternar). Ritmo simulado por canción, sin permiso de micrófono; funciona con música y video y descansa en pausa.
+- [x] La barra muestra "Reproduciendo video" / "Video en pausa".

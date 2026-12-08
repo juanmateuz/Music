@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
+import { RhythmBuddy } from "@/components/rhythm-buddy";
 import { PlayingIndicator } from "@/components/playing-indicator";
 import { useColors } from "@/hooks/use-colors";
 import { useAccentTheme } from "@/lib/accent-theme";
@@ -51,7 +52,7 @@ const TRACK_ROW_HEIGHT_CAR = 86;
 const TRACK_ROW_GAP = 7;
 const LIST_PADDING_TOP = 18;
 
-const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle, sticky = false, onClose, onEnded, onPrevious, onNext }: { videoId: string; source: string; title: string; subtitle: string; sticky?: boolean; onClose: () => void; onEnded: () => void; onPrevious: () => void; onNext: () => void }) {
+const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle, sticky = false, onClose, onEnded, onPrevious, onNext, onPlayingChange }: { videoId: string; source: string; title: string; subtitle: string; sticky?: boolean; onClose: () => void; onEnded: () => void; onPrevious: () => void; onNext: () => void; onPlayingChange?: (playing: boolean) => void }) {
   const { palette } = useAccentTheme();
   const [controlsVisible, setControlsVisible] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<VideoSpeed>(1);
@@ -120,6 +121,10 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle
   useEventListener(player, "sourceLoad", () => setLoadedSource(sourceRef.current));
   const timeUpdate = useEvent(player, "timeUpdate", { currentTime: player.currentTime, currentLiveTimestamp: null, currentOffsetFromLive: null, bufferedPosition: 0 });
   const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
+  useEffect(() => {
+    onPlayingChange?.(isPlaying);
+  }, [isPlaying, onPlayingChange]);
+  useEffect(() => () => onPlayingChange?.(false), [onPlayingChange]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
   const { muted } = useEvent(player, "mutedChange", { muted: player.muted });
   const hasAudioTrack = player.audioTrack !== null;
@@ -641,6 +646,7 @@ export default function HomeScreen() {
   const [showQueue, setShowQueue] = useState(false);
   const [playerStateReady, setPlayerStateReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   const [closedVideoId, setClosedVideoId] = useState<string | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<MediaItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -1013,6 +1019,7 @@ export default function HomeScreen() {
             onEnded={playNextVideo}
             onPrevious={skipToPreviousVideo}
             onNext={skipToNextVideo}
+            onPlayingChange={setVideoPlaying}
             onClose={() => { setClosedVideoId(selected.id); setCoverAccent(null); }}
           />
         </View>
@@ -1158,12 +1165,16 @@ export default function HomeScreen() {
 
       {selected && (selected.kind !== "video" || videoPlayerVisible) && (
         <View style={[styles.nowPlaying, carMode && styles.nowPlayingCar]}>
-          <View style={[styles.nowPlayingArtwork, carMode && styles.nowPlayingArtworkCar, { backgroundColor: selected.accent }]}> 
-            <IconSymbol name={selected.kind === "video" ? "video.fill" : "music.note"} size={17} color="#10141B" />
+          <View style={[styles.nowPlayingBuddy, carMode && styles.nowPlayingBuddyCar]}>
+            <RhythmBuddy
+              active={selected.kind === "video" ? videoPlaying : isPlaying || status.playing}
+              seed={selected.id}
+              size={carMode ? 60 : 48}
+            />
           </View>
           <View style={styles.nowPlayingCopy}>
             <Text style={[styles.nowPlayingTitle, carMode && styles.nowPlayingTitleCar]} numberOfLines={1}>{selected.title}</Text>
-            <Text style={[styles.nowPlayingMeta, carMode && styles.nowPlayingMetaCar]}>{selected.kind === "video" ? "Video listo · toca la miniatura" : isPlaying || status.playing ? (sleepTimerEndsAt ? `Reproduciendo · se apaga ${formatClock(sleepTimerEndsAt)}` : "Reproduciendo") : "En pausa"}</Text>
+            <Text style={[styles.nowPlayingMeta, carMode && styles.nowPlayingMetaCar]}>{selected.kind === "video" ? (videoPlaying ? "Reproduciendo video" : "Video en pausa") : isPlaying || status.playing ? (sleepTimerEndsAt ? `Reproduciendo · se apaga ${formatClock(sleepTimerEndsAt)}` : "Reproduciendo") : "En pausa"}</Text>
           </View>
           {selected.kind === "audio" ? (
             <>
@@ -1367,6 +1378,8 @@ const styles = StyleSheet.create({
   nowPlaying: { position: "absolute", left: 15, right: 15, bottom: 10, height: 66, borderRadius: 17, backgroundColor: "#273242", borderWidth: 1, borderColor: "#3C4A5D", paddingHorizontal: 9, paddingTop: 7, paddingBottom: 10, flexDirection: "row", alignItems: "center" },
   nowPlayingCar: { height: 88, left: 10, right: 10, borderRadius: 21, paddingHorizontal: 12, paddingVertical: 10 },
   nowPlayingVideo: { minHeight: 64, borderRadius: 17, paddingVertical: 7, flexWrap: "nowrap" },
+  nowPlayingBuddy: { marginRight: 9 },
+  nowPlayingBuddyCar: { marginRight: 12 },
   nowPlayingArtwork: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center", marginRight: 9 },
   nowPlayingArtworkCar: { width: 58, height: 58, borderRadius: 17, marginRight: 12 },
   nowPlayingArtworkVideo: { width: 42, height: 42, borderRadius: 12 },
