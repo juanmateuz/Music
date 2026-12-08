@@ -1,4 +1,4 @@
-# Nexo Music
+# Mi Música
 
 Reproductor local de música y video para Android (Expo SDK 54 · React Native 0.81 · expo-router).
 Todo funciona en el teléfono: no hay servidor, cuentas ni base de datos. Los datos (favoritos,
@@ -51,7 +51,7 @@ Para Play Store usa `pnpm build:aab` (genera .aab firmado; EAS guarda la clave d
 
 1. Sube el proyecto a un repositorio de GitHub (rama `main`).
 2. Ve a **Actions → Android APK → Run workflow** (también se ejecuta en cada push a `main`).
-3. Al terminar, descarga la APK desde **Artifacts → nexo-music-apk**.
+3. Al terminar, descarga la APK desde **Artifacts → mi-musica-apk**.
 
 Esa APK va firmada con la clave de depuración: sirve para instalar en tus teléfonos, no para Play Store.
 

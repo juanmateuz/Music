@@ -3,6 +3,8 @@ import * as Haptics from "expo-haptics";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Platform } from "react-native";
 
+import { isUnwantedMedia, MEDIA_EXT } from "./media-filter";
+
 export type MediaKind = "audio" | "video";
 
 export type MediaItem = {
@@ -25,9 +27,9 @@ const AUDIO_FALLBACK = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-
 const VIDEO_FALLBACK = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
 
 const DEMO_ITEMS: MediaItem[] = [
-  { id: "aurora", title: "Aurora Lines", artist: "Nexo Sessions", folder: "Música", kind: "audio", duration: 214, uri: AUDIO_FALLBACK, accent: "#C8F560" },
+  { id: "aurora", title: "Aurora Lines", artist: "Sesiones demo", folder: "Música", kind: "audio", duration: 214, uri: AUDIO_FALLBACK, accent: "#C8F560" },
   { id: "midnight", title: "Midnight Drive", artist: "Luna Park", folder: "Descargas", kind: "audio", duration: 188, uri: AUDIO_FALLBACK, accent: "#7DD3FC" },
-  { id: "city-lights", title: "City Lights", artist: "Nexo Sessions", folder: "Música", kind: "audio", duration: 246, uri: AUDIO_FALLBACK, accent: "#FDA4AF" },
+  { id: "city-lights", title: "City Lights", artist: "Sesiones demo", folder: "Música", kind: "audio", duration: 246, uri: AUDIO_FALLBACK, accent: "#FDA4AF" },
   { id: "summer-cut", title: "Summer Cut", artist: "Archivo local", folder: "Videos", kind: "video", duration: 97, uri: VIDEO_FALLBACK, accent: "#FDBA74" },
   { id: "whatsapp-voice", title: "Nota de voz · 12:42", artist: "WhatsApp", folder: "WhatsApp Audio", kind: "audio", duration: 48, uri: AUDIO_FALLBACK, accent: "#94A3B8" },
   { id: "whatsapp-video", title: "Video reenviado", artist: "WhatsApp", folder: "WhatsApp Video", kind: "video", duration: 61, uri: VIDEO_FALLBACK, accent: "#94A3B8" },
@@ -39,7 +41,7 @@ const IS_WEB = Platform.OS === "web";
 const DEMO_IDS = new Set(DEMO_ITEMS.map((item) => item.id));
 const SEED_ITEMS: MediaItem[] = IS_WEB ? DEMO_ITEMS : [];
 
-const MEDIA_EXT = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|wma|amr|3gp|mp4|m4v|mov|webm|mkv|avi)$/i;
+export { isUnwantedMedia };
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi)$/i;
 const SCAN_PAGE_SIZE = 500;
 const SCAN_MAX_ITEMS = 10000;
@@ -148,7 +150,8 @@ export function useMusicLibrary() {
       if (storedItems) {
         const parsed: MediaItem[] = JSON.parse(storedItems);
         // Limpia las pistas de demostración que guardaban las versiones anteriores.
-        setItems(IS_WEB ? parsed : parsed.filter((item) => item.origin ? item.origin !== "demo" : !DEMO_IDS.has(item.id)));
+        // Limpia también lo que versiones anteriores escanearon de más (código .ts, tonos…).
+        setItems(IS_WEB ? parsed : parsed.filter((item) => (item.origin ? item.origin !== "demo" : !DEMO_IDS.has(item.id)) && !(item.origin === "device" && isUnwantedMedia(item))));
       }
       if (storedLastScan) setLastScan(storedLastScan);
     }).catch(() => undefined);
@@ -440,7 +443,8 @@ export function useMusicLibrary() {
         if (!page.hasNextPage || assets.length >= SCAN_MAX_ITEMS) break;
         after = page.endCursor;
       }
-      const deviceItems: MediaItem[] = assets.map((asset: any) => {
+      const usefulAssets = assets.filter((asset: any) => !isUnwantedMedia({ uri: String(asset.uri || ""), kind: getKind(asset, String(asset.filename || "")), duration: Number(asset.duration || 0) }, String(asset.filename || "")));
+      const deviceItems: MediaItem[] = usefulAssets.map((asset: any) => {
         const filename = String(asset.filename || "");
         const kind = getKind(asset, filename);
         return {

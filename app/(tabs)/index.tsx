@@ -81,7 +81,14 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
     onPanResponderTerminate: () => Animated.timing(miniDragX, { toValue: 0, duration: 140, useNativeDriver: true }).start(),
     onPanResponderTerminationRequest: () => true,
   }), [miniDragX, minimized]);
-  const player = useVideoPlayer(source, (instance) => {
+  // Un solo reproductor para todos los videos: al pasar al siguiente se cambia la fuente
+  // (player.replace) en vez de destruir y crear otro. Antes, al terminar un video en la
+  // ventana pequeña / PiP, el reproductor se destruía y la ventana quedaba en negro.
+  const initialSourceRef = useRef(source);
+  const loadedVideoIdRef = useRef(videoId);
+  const sourceRef = useRef(source);
+  const [loadedSource, setLoadedSource] = useState<string | null>(source);
+  const player = useVideoPlayer(initialSourceRef.current, (instance) => {
     instance.loop = false;
     instance.timeUpdateEventInterval = 0.5;
     instance.muted = false;
@@ -91,40 +98,79 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
     instance.preservesPitch = true;
     instance.play();
   });
-  useEventListener(player, "playToEnd", onEnded);
+  const handleFinished = useCallback(() => {
+    if (finishHandledRef.current) return;
+    finishHandledRef.current = true;
+    onEnded();
+  }, [onEnded]);
+  useEventListener(player, "playToEnd", handleFinished);
+  useEventListener(player, "sourceLoad", () => setLoadedSource(sourceRef.current));
   const timeUpdate = useEvent(player, "timeUpdate", { currentTime: player.currentTime, currentLiveTimestamp: null, currentOffsetFromLive: null, bufferedPosition: 0 });
   const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });
   const { status } = useEvent(player, "statusChange", { status: player.status });
   const { muted } = useEvent(player, "mutedChange", { muted: player.muted });
   const hasAudioTrack = player.audioTrack !== null;
   const currentTime = timeUpdate?.currentTime ?? player.currentTime;
-  const duration = status === "readyToPlay" && Number.isFinite(player.duration) ? player.duration : 0;
+  // Mientras carga el video nuevo, duración 0: así no se usa el tiempo del video anterior
+  // para guardar progreso, reanudar o detectar el final.
+  const sourceReady = loadedSource === source;
+  const duration = sourceReady && status === "readyToPlay" && Number.isFinite(player.duration) ? player.duration : 0;
   const safeCurrentTime = Math.max(0, Math.min(currentTime, duration || currentTime));
 
   useEffect(() => {
     if (duration <= 0 || status !== "readyToPlay") return;
     if (safeCurrentTime >= duration - 0.15) {
-      if (finishHandledRef.current) return;
-      finishHandledRef.current = true;
-      onEnded();
+      handleFinished();
     } else if (safeCurrentTime < duration - 0.5) {
       finishHandledRef.current = false;
     }
-  }, [duration, onEnded, safeCurrentTime, status]);
+  }, [duration, handleFinished, safeCurrentTime, status]);
 
   useEffect(() => {
     latestPositionRef.current = safeCurrentTime;
   }, [safeCurrentTime]);
 
+  const durationRef = useRef(0);
+  useEffect(() => {
+    if (duration > 0) durationRef.current = duration;
+  }, [duration]);
+
   const saveVideoPosition = useCallback((position: number) => {
     if (!Number.isFinite(position) || position < 2) return;
-    const storageKey = `${VIDEO_PROGRESS_STORAGE_PREFIX}${videoId}`;
-    if (duration > 0 && position >= Math.max(0, duration - 3)) {
+    const storageKey = `${VIDEO_PROGRESS_STORAGE_PREFIX}${loadedVideoIdRef.current}`;
+    const knownDuration = durationRef.current;
+    if (knownDuration > 0 && position >= Math.max(0, knownDuration - 3)) {
       AsyncStorage.removeItem(storageKey).catch(() => undefined);
       return;
     }
     AsyncStorage.setItem(storageKey, String(Math.floor(position))).catch(() => undefined);
-  }, [duration, videoId]);
+  }, []);
+
+  // Cambio de video sin desmontar: guarda el progreso del anterior y carga el siguiente
+  // en el mismo reproductor (se mantiene la ventana pequeña, el PiP y la velocidad).
+  useEffect(() => {
+    sourceRef.current = source;
+    if (loadedVideoIdRef.current === videoId) return;
+    if (progressTimerRef.current) {
+      clearTimeout(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+    pendingProgressRef.current = null;
+    saveVideoPosition(latestPositionRef.current);
+    loadedVideoIdRef.current = videoId;
+    durationRef.current = 0;
+    latestPositionRef.current = 0;
+    finishHandledRef.current = false;
+    retryCountRef.current = 0;
+    setLoadedSource(null);
+    player.replace(source);
+    player.play();
+    // Respaldo por si el evento de carga no llega: si ya está listo, se da por cargado.
+    const fallback = setTimeout(() => {
+      if (player.status === "readyToPlay") setLoadedSource(source);
+    }, 4000);
+    return () => clearTimeout(fallback);
+  }, [player, saveVideoPosition, source, videoId]);
 
   const scheduleSavePosition = useCallback((position: number) => {
     if (!Number.isFinite(position) || position < 2) return;
@@ -139,8 +185,8 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, sticky = false,
   }, [saveVideoPosition]);
 
   useEffect(() => {
-    if (status === "readyToPlay" && duration > 0) scheduleSavePosition(safeCurrentTime);
-  }, [duration, safeCurrentTime, scheduleSavePosition, status]);
+    if (status === "readyToPlay" && duration > 0 && loadedVideoIdRef.current === videoId) scheduleSavePosition(safeCurrentTime);
+  }, [duration, safeCurrentTime, scheduleSavePosition, status, videoId]);
 
   useEffect(() => {
     resumeAppliedRef.current = false;
@@ -854,7 +900,7 @@ export default function HomeScreen() {
       setSelectedId(visibleItems.find((entry) => entry.id !== item.id)?.id ?? "");
     }
   };
-  const removeOnlyFromNexo = () => {
+  const removeOnlyFromLibrary = () => {
     if (!deleteCandidate) return;
     prepareRemoval(deleteCandidate);
     toggleItemVisibility(deleteCandidate.id);
@@ -882,7 +928,7 @@ export default function HomeScreen() {
       setDeleteCandidate(null);
     } else {
       if (wasSelected && item.kind === "video") setClosedVideoId(null);
-      setDeleteError("No se pudo borrar el archivo. Revisa los permisos o quítalo solo de Nexo.");
+      setDeleteError("No se pudo borrar el archivo. Revisa los permisos o quítalo solo de la biblioteca.");
     }
   };
   const moveInQueue = (id: string, direction: -1 | 1) => setQueueIds((current) => {
@@ -899,7 +945,6 @@ export default function HomeScreen() {
       {videoPlayerVisible && selected?.kind === "video" && (
         <View style={styles.videoDock}>
           <InlineVideo
-            key={`video-dock-${selected.id}`}
             videoId={selected.id}
             source={selected.uri}
             sticky
@@ -945,7 +990,7 @@ export default function HomeScreen() {
           <>
             <View style={styles.header}>
               <View>
-                <Text style={styles.eyebrow}>NEXO / MUSIC</Text>
+                <Text style={styles.eyebrow}>MI MÚSICA</Text>
                 <Text style={styles.title}>Tu música,<Text style={[styles.titleAccent, { color: palette.primary }]}> sin ruido.</Text></Text>
               </View>
               <Pressable onPress={() => router.push("/settings")} style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}>
@@ -1083,13 +1128,13 @@ export default function HomeScreen() {
             <Text style={styles.deleteName} numberOfLines={2}>{deleteCandidate?.title}</Text>
             <Text style={styles.deleteDescription}>
               {deleteCandidate && canDeleteMediaFromDevice(deleteCandidate)
-                ? "Puedes quitarlo solo de Nexo o borrar el archivo del dispositivo. El borrado del dispositivo no se puede deshacer."
-                : "Este archivo puede quitarse de la biblioteca de Nexo. Podrás recuperarlo desde Ajustes o escanearlo nuevamente."}
+                ? "Puedes quitarlo solo de la biblioteca o borrar el archivo del dispositivo. El borrado del dispositivo no se puede deshacer."
+                : "Este archivo puede quitarse de la biblioteca de Mi Música. Podrás recuperarlo desde Ajustes o escanearlo nuevamente."}
             </Text>
             {deleteError ? <Text style={styles.deleteError}>{deleteError}</Text> : null}
             <View style={styles.deleteActions}>
               <Pressable disabled={isDeleting} onPress={() => setDeleteCandidate(null)} style={styles.deleteCancelButton}><Text style={styles.deleteCancelText}>Cancelar</Text></Pressable>
-              <Pressable disabled={isDeleting} onPress={removeOnlyFromNexo} style={styles.deleteHideButton}><Text style={styles.deleteHideText}>Quitar de Nexo</Text></Pressable>
+              <Pressable disabled={isDeleting} onPress={removeOnlyFromLibrary} style={styles.deleteHideButton}><Text style={styles.deleteHideText}>Quitar de la lista</Text></Pressable>
             </View>
             {deleteCandidate && canDeleteMediaFromDevice(deleteCandidate) ? (
               <Pressable disabled={isDeleting} onPress={deleteFromDevice} style={[styles.deleteDeviceButton, isDeleting && styles.deleteButtonDisabled]}>

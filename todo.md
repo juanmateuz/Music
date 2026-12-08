@@ -22,3 +22,9 @@
 - [x] Permisos: bloqueados micrófono, fotos, selección parcial y superposición; quitado POST_NOTIFICATIONS.
 - [x] ID del paquete propio (`com.juanmateuz.nexomusic`), versión 1.1.0 (versionCode 2), esquema `nexomusic`.
 - [x] `eas.json` (APK/AAB) y workflow de GitHub Actions para compilar la APK.
+
+## v1.2 (dic 2026)
+
+- [x] Nombre visible "Mi Música" e ícono nuevo (play + ondas, azul oscuro y cian). El ID interno sigue igual para no perder datos.
+- [x] Escaneo: se descartan archivos de código `.ts` (Android los toma como video), tonos, notificaciones, alarmas, grabaciones, notas de voz, carpetas `Android/` y ocultas, y audios de menos de 30 s. También se limpian de bibliotecas ya guardadas.
+- [x] Video: un solo reproductor que cambia de fuente; al terminar en ventana pequeña o PiP pasa al siguiente sin quedar en negro y conserva el tamaño.

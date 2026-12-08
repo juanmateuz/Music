@@ -5,7 +5,7 @@ import type { ExpoConfig } from "expo/config";
 const bundleId = "com.juanmateuz.nexomusic";
 
 const env = {
-  appName: "Nexo Music",
+  appName: "Mi Música",
   appSlug: "nexo-music",
   scheme: "nexomusic",
   iosBundleId: bundleId,
@@ -15,7 +15,7 @@ const env = {
 const config: ExpoConfig = {
   name: env.appName,
   slug: env.appSlug,
-  version: "1.1.0",
+  version: "1.2.0",
   orientation: "default",
   icon: "./assets/images/icon.png",
   scheme: env.scheme,
@@ -32,9 +32,9 @@ const config: ExpoConfig = {
   },
   android: {
     // Súbelo en 1 cada vez que publiques una versión nueva en Play Store.
-    versionCode: 2,
+    versionCode: 3,
     adaptiveIcon: {
-      backgroundColor: "#020817",
+      backgroundColor: "#0B1A2E",
       foregroundImage: "./assets/images/android-icon-foreground.png",
       backgroundImage: "./assets/images/android-icon-background.png",
       monochromeImage: "./assets/images/android-icon-monochrome.png",
@@ -98,9 +98,9 @@ const config: ExpoConfig = {
         image: "./assets/images/splash-icon.png",
         imageWidth: 200,
         resizeMode: "contain",
-        backgroundColor: "#ffffff",
+        backgroundColor: "#0B1A2E",
         dark: {
-          backgroundColor: "#000000",
+          backgroundColor: "#0B1A2E",
         },
       },
     ],
