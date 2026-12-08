@@ -13,18 +13,21 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { SpectrumRing } from "./spectrum-ring";
+
 /**
- * Personaje animado de la barra inferior: un muñeco que baila o una cara que rebota y
- * cambia de color.
+ * Animación de la barra inferior: ecualizador circular de colores (por defecto), un muñeco
+ * que baila o una cara que rebota y cambia de color.
  *
  * El ritmo es SIMULADO: leer los bajos/altos reales en Android exige el permiso de
  * micrófono (API Visualizer) y no funciona con videos, así que se genera un compás
  * propio por canción (tempo distinto para cada pista, golpes fuertes en 1 y 3 = "bajos",
  * suaves en 2 y 4 = "altos"). Se mueve solo mientras suena y descansa en pausa.
- * Tocarlo alterna entre muñeco y cara (se recuerda la elección).
+ * Tocarlo alterna ecualizador → muñeco → cara (se recuerda la elección).
  */
 
-type BuddyMode = "dancer" | "face";
+type BuddyMode = "ring" | "dancer" | "face";
+const MODES: BuddyMode[] = ["ring", "dancer", "face"];
 const MODE_KEY = "nexo-music/rhythm-buddy";
 
 // Colores: cálidos para golpes fuertes (bajos), fríos para golpes suaves (altos).
@@ -39,7 +42,7 @@ function hashTempo(seed: string) {
 
 function RhythmBuddyBase({ active, seed, size = 48 }: { active: boolean; seed: string; size?: number }) {
   const reduceMotion = useReducedMotion();
-  const [mode, setMode] = useState<BuddyMode>("dancer");
+  const [mode, setMode] = useState<BuddyMode>("ring");
 
   const bounce = useSharedValue(0); // 0..1 en cada golpe
   const sway = useSharedValue(0); // -1..1, alterna lado a lado
@@ -51,14 +54,14 @@ function RhythmBuddyBase({ active, seed, size = 48 }: { active: boolean; seed: s
   useEffect(() => {
     AsyncStorage.getItem(MODE_KEY)
       .then((stored) => {
-        if (stored === "face" || stored === "dancer") setMode(stored);
+        if (stored === "face" || stored === "dancer" || stored === "ring") setMode(stored);
       })
       .catch(() => undefined);
   }, []);
 
   const toggleMode = useCallback(() => {
     setMode((current) => {
-      const next = current === "dancer" ? "face" : "dancer";
+      const next = MODES[(MODES.indexOf(current) + 1) % MODES.length];
       AsyncStorage.setItem(MODE_KEY, next).catch(() => undefined);
       return next;
     });
@@ -145,11 +148,15 @@ function RhythmBuddyBase({ active, seed, size = 48 }: { active: boolean; seed: s
       onPress={toggleMode}
       hitSlop={6}
       accessibilityRole="button"
-      accessibilityLabel={mode === "dancer" ? "Animación: muñeco bailando. Toca para cambiar a la cara" : "Animación: cara animada. Toca para cambiar al muñeco"}
-      style={[styles.stage, { width: size, height: size, borderRadius: 13 * scale }]}
+      accessibilityLabel={mode === "ring" ? "Animación: ecualizador. Toca para cambiar" : mode === "dancer" ? "Animación: muñeco bailando. Toca para cambiar" : "Animación: cara animada. Toca para cambiar"}
+      style={[styles.stage, mode === "ring" && styles.stageRing, { width: size, height: size, borderRadius: 13 * scale }]}
     >
-      <Animated.View pointerEvents="none" style={[styles.ring, { width: 40 * scale, height: 40 * scale, borderRadius: 20 * scale }, ringStyle]} />
-      {mode === "dancer" ? (
+      {mode !== "ring" && <Animated.View pointerEvents="none" style={[styles.ring, { width: 40 * scale, height: 40 * scale, borderRadius: 20 * scale }, ringStyle]} />}
+      {mode === "ring" ? (
+        <View pointerEvents="none">
+          <SpectrumRing size={size} active={active && !reduceMotion} bounce={bounce} colorIndex={colorFrom} />
+        </View>
+      ) : mode === "dancer" ? (
         <Animated.View pointerEvents="none" style={[styles.dancer, { transform: [{ scale }] }]}>
           <Animated.View style={dancerStyle}>
             <View style={styles.dancerCanvas}>
@@ -190,6 +197,7 @@ const INK = "#0B1220";
 const SKIN = "#F1F5F9";
 
 const styles = StyleSheet.create({
+  stageRing: { backgroundColor: "#05070D", borderColor: "#1B2433" },
   stage: { backgroundColor: "#13233A", alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 1, borderColor: "#24405F" },
   ring: { position: "absolute", borderWidth: 2 },
   dancer: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },

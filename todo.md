@@ -45,3 +45,7 @@
 
 - [x] Personaje animado en la barra inferior (muñeco bailando o cara que cambia de color; tocar para alternar). Ritmo simulado por canción, sin permiso de micrófono; funciona con música y video y descansa en pausa.
 - [x] La barra muestra "Reproduciendo video" / "Video en pausa".
+
+## v1.6 (dic 2026)
+
+- [x] Ecualizador circular de colores (estilo audio spectrum) como animación por defecto de la barra inferior; tocar alterna ecualizador → muñeco → cara.
