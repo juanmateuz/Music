@@ -49,3 +49,8 @@
 ## v1.6 (dic 2026)
 
 - [x] Ecualizador circular de colores (estilo audio spectrum) como animación por defecto de la barra inferior; tocar alterna ecualizador → muñeco → cara.
+
+## v1.7 (dic 2026)
+
+- [x] Solo queda el ecualizador circular (sin muñeco ni cara), en azul y verde.
+- [x] Tocarlo lo apaga/enciende (se recuerda).

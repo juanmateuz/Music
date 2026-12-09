@@ -22,11 +22,17 @@ import Svg, { Circle, Defs, Line, RadialGradient, Stop } from "react-native-svg"
 const AnimatedLine = Animated.createAnimatedComponent(Line);
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-const COLORS = ["#FB7185", "#F97316", "#FACC15", "#22D3EE", "#A78BFA", "#4ADE80"];
+// Solo azul y verde.
+const BLUE = "#2F7BFF";
+const GREEN = "#22E08A";
+const COLORS = [BLUE, GREEN];
 
-function rainbow(index: number, total: number) {
-  const hue = Math.round((index / total) * 360);
-  return `hsl(${hue}, 95%, 62%)`;
+/** Degradado azul (arriba) → verde (abajo), simétrico a ambos lados del anillo. */
+function blueGreen(index: number, total: number) {
+  const position = Math.min(index, total - index) / (total / 2); // 0 arriba … 1 abajo
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * position);
+  // #2F7BFF → #22E08A
+  return `rgb(${mix(0x2f, 0x22)}, ${mix(0x7b, 0xe0)}, ${mix(0xff, 0x8a)})`;
 }
 
 type BarProps = {
@@ -85,15 +91,15 @@ function SpectrumRingBase({ size, active, bounce, colorIndex }: { size: number; 
   const innerRadius = size * 0.27;
   const maxLength = size * 0.2;
   const strokeWidth = Math.max(1.2, size / (total * 0.9));
-  const colors = useMemo(() => Array.from({ length: total }, (_, index) => rainbow(index, total)), [total]);
+  const colors = useMemo(() => Array.from({ length: total }, (_, index) => blueGreen(index, total)), [total]);
 
   const coreProps = useAnimatedProps(() => ({
-    fill: interpolateColor(colorIndex.value, [0, 1, 2, 3, 4, 5], COLORS),
+    fill: interpolateColor(colorIndex.value, [0, 1], COLORS),
     opacity: 0.06 + 0.3 * bounce.value * energy.value,
     r: innerRadius * (0.78 + 0.12 * bounce.value * energy.value),
   }));
   const ringProps = useAnimatedProps(() => ({
-    stroke: interpolateColor(colorIndex.value, [0, 1, 2, 3, 4, 5], COLORS),
+    stroke: interpolateColor(colorIndex.value, [0, 1], COLORS),
     opacity: 0.55 + 0.45 * energy.value,
   }));
 
