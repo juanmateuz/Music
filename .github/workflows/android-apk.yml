@@ -54,11 +54,25 @@ jobs:
       - name: Generar proyecto Android
         run: npx expo prebuild -p android --clean --no-install
 
+      # Guarda dependencias y resultados de Gradle entre compilaciones: la primera tarda
+      # lo normal, las siguientes reutilizan lo que no cambió.
+      - name: Caché de Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'app.config.ts') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # Solo arm64-v8a (64 bits): todos los Android de los últimos años. Casi la mitad de
+      # tiempo de compilación. Para Play Store usar EAS (incluye todas las arquitecturas).
       - name: Compilar APK
         working-directory: android
         env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx5g
+        run: ./gradlew assembleRelease --no-daemon --build-cache --parallel -PreactNativeArchitectures=arm64-v8a
 
       - name: Preparar APK
         run: |

@@ -53,7 +53,7 @@ Para Play Store usa `pnpm build:aab` (genera .aab firmado; EAS guarda la clave d
 2. Ve a **Actions → Android APK → Run workflow** (también se ejecuta en cada push a `main`).
 3. Al terminar, descarga la APK desde **Artifacts → mi-musica-apk**.
 
-Esa APK va firmada con la clave de depuración: sirve para instalar en tus teléfonos, no para Play Store.
+Esa APK va firmada con la clave de depuración y es solo para teléfonos de 64 bits (arm64): sirve para instalar en tus teléfonos, no para Play Store.
 
 ### Opción C · En tu PC (necesitas Android Studio + JDK 17)
 
