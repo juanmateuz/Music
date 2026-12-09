@@ -1,28 +1,27 @@
 import { memo, useEffect, useMemo } from "react";
 import Animated, {
-  Easing,
-  cancelAnimation,
   interpolateColor,
   useAnimatedProps,
+  useFrameCallback,
   useSharedValue,
-  withRepeat,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 import Svg, { Circle, Defs, Line, RadialGradient, Stop } from "react-native-svg";
 
 /**
- * Ecualizador circular estilo "audio spectrum": barras de colores alrededor de un anillo.
- * Todo se calcula en el hilo de UI (Reanimated), así que no carga el hilo de JavaScript.
+ * Ecualizador circular estilo "audio spectrum" (azul y verde).
  *
- * El movimiento es simulado (ver rhythm-buddy.tsx): los golpes fuertes ("bajos") empujan
- * las barras de la parte de abajo, y las de arriba vibran rápido como los "altos".
+ * Cada barra tiene su propio objetivo ALEATORIO que cambia varias veces por segundo
+ * (a intervalos también aleatorios). En el hilo de UI cada barra sube rápido hacia su
+ * objetivo y cae más despacio, como un analizador de espectro real; así nunca se repite
+ * el mismo patrón. Los golpes fuertes del compás ("bajos") empujan la mitad de abajo;
+ * arriba hay picos cortos y nerviosos ("altos"). El ritmo es simulado: ver rhythm-buddy.tsx.
  */
 
 const AnimatedLine = Animated.createAnimatedComponent(Line);
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-// Solo azul y verde.
 const BLUE = "#2F7BFF";
 const GREEN = "#22E08A";
 const COLORS = [BLUE, GREEN];
@@ -31,7 +30,6 @@ const COLORS = [BLUE, GREEN];
 function blueGreen(index: number, total: number) {
   const position = Math.min(index, total - index) / (total / 2); // 0 arriba … 1 abajo
   const mix = (a: number, b: number) => Math.round(a + (b - a) * position);
-  // #2F7BFF → #22E08A
   return `rgb(${mix(0x2f, 0x22)}, ${mix(0x7b, 0xe0)}, ${mix(0xff, 0x8a)})`;
 }
 
@@ -43,22 +41,15 @@ type BarProps = {
   maxLength: number;
   strokeWidth: number;
   color: string;
-  time: SharedValue<number>;
-  bounce: SharedValue<number>;
-  energy: SharedValue<number>;
+  levels: SharedValue<number[]>;
+  rotation: SharedValue<number>;
 };
 
-const Bar = memo(function Bar({ index, total, center, innerRadius, maxLength, strokeWidth, color, time, bounce, energy }: BarProps) {
+const Bar = memo(function Bar({ index, total, center, innerRadius, maxLength, strokeWidth, color, levels, rotation }: BarProps) {
   const animatedProps = useAnimatedProps(() => {
-    const t = time.value;
-    const angle = (index / total) * Math.PI * 2 - Math.PI / 2 + t * 0.12;
-    // 0 arriba … 1 abajo (espejo izquierda/derecha): abajo = bajos, arriba = altos.
-    const position = Math.min(index, total - index) / (total / 2);
-    const bassWeight = position * position;
-    const wave = 0.5 + 0.5 * Math.sin(t * 5.3 + index * 1.7) * Math.sin(t * 2.9 + index * 0.83);
-    const treble = Math.abs(Math.sin(t * 13.7 + index * 2.31)) * (1 - bassWeight);
-    const level = energy.value * (0.18 + 0.4 * wave + 0.35 * treble + 0.95 * bassWeight * bounce.value);
-    const length = maxLength * (0.08 + Math.min(level, 1.15));
+    const level = levels.value[index] ?? 0;
+    const angle = (index / total) * Math.PI * 2 - Math.PI / 2 + rotation.value;
+    const length = maxLength * (0.07 + Math.min(level, 1.2));
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     return {
@@ -71,25 +62,80 @@ const Bar = memo(function Bar({ index, total, center, innerRadius, maxLength, st
   return <AnimatedLine animatedProps={animatedProps} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />;
 });
 
+/** Nuevo objetivo aleatorio para cada barra. `beat` = fuerza del golpe actual (0..1). */
+function randomTargets(total: number, beat: number) {
+  const raw: number[] = new Array(total);
+  for (let index = 0; index < total; index += 1) {
+    const position = Math.min(index, total - index) / (total / 2); // 0 arriba … 1 abajo
+    const bass = position * position;
+    // Muchas barras bajas/medias y de vez en cuando picos altos.
+    let value = Math.pow(Math.random(), 2.3) * 0.8;
+    value += bass * beat * (0.45 + Math.random() * 0.55);
+    value += (1 - bass) * (Math.random() < 0.18 ? 0.35 + Math.random() * 0.5 : 0);
+    if (Math.random() < 0.06) value = 0.85 + Math.random() * 0.35; // pico suelto
+    if (Math.random() < 0.15) value *= 0.2; // hueco suelto
+    raw[index] = value;
+  }
+  // Suaviza un poco con las vecinas para que parezcan "montañas" y no ruido puro.
+  return raw.map((value, index) => {
+    const prev = raw[(index - 1 + total) % total];
+    const next = raw[(index + 1) % total];
+    return value * 0.7 + (prev + next) * 0.15;
+  });
+}
+
 function SpectrumRingBase({ size, active, bounce, colorIndex }: { size: number; active: boolean; bounce: SharedValue<number>; colorIndex: SharedValue<number> }) {
-  const time = useSharedValue(0);
+  const total = size >= 80 ? 64 : 36;
+  const zeros = useMemo(() => new Array(total).fill(0), [total]);
+  const targets = useSharedValue<number[]>(zeros);
+  const levels = useSharedValue<number[]>(zeros);
+  const rotation = useSharedValue(0);
   const energy = useSharedValue(0);
 
-  useEffect(() => {
-    if (active) {
-      energy.value = withTiming(1, { duration: 400 });
-      time.value = withRepeat(withTiming(time.value + 1000, { duration: 1000 * 1000, easing: Easing.linear }), -1, false);
-    } else {
-      energy.value = withTiming(0, { duration: 500 });
-      cancelAnimation(time);
+  // En el hilo de UI: cada barra sube rápido a su objetivo y cae despacio.
+  const frame = useFrameCallback((info) => {
+    "worklet";
+    const dt = Math.min(info.timeSincePreviousFrame ?? 16, 50) / 16.67;
+    const current = levels.value;
+    const goal = targets.value;
+    const next = new Array(current.length);
+    let changed = false;
+    for (let index = 0; index < current.length; index += 1) {
+      const target = (goal[index] ?? 0) * energy.value;
+      const value = current[index] ?? 0;
+      const speed = target > value ? 0.45 : 0.09;
+      const updated = value + (target - value) * Math.min(1, speed * dt);
+      next[index] = updated;
+      if (Math.abs(updated - value) > 0.0005) changed = true;
     }
-    return () => cancelAnimation(time);
-  }, [active, energy, time]);
+    if (changed) levels.value = next;
+    rotation.value += 0.0016 * dt * energy.value;
+  }, false);
 
-  const total = size >= 80 ? 64 : 36;
+  useEffect(() => {
+    frame.setActive(true);
+    return () => frame.setActive(false);
+  }, [frame]);
+
+  // En JS: objetivos nuevos a intervalos aleatorios (70–160 ms).
+  useEffect(() => {
+    energy.value = withTiming(active ? 1 : 0, { duration: active ? 300 : 600 });
+    if (!active) {
+      targets.value = zeros;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      targets.value = randomTargets(total, bounce.value);
+      timer = setTimeout(tick, 70 + Math.random() * 90);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [active, bounce, energy, targets, total, zeros]);
+
   const center = size / 2;
   const innerRadius = size * 0.27;
-  const maxLength = size * 0.2;
+  const maxLength = size * 0.21;
   const strokeWidth = Math.max(1.2, size / (total * 0.9));
   const colors = useMemo(() => Array.from({ length: total }, (_, index) => blueGreen(index, total)), [total]);
 
@@ -124,9 +170,8 @@ function SpectrumRingBase({ size, active, bounce, colorIndex }: { size: number; 
           maxLength={maxLength}
           strokeWidth={strokeWidth}
           color={color}
-          time={time}
-          bounce={bounce}
-          energy={energy}
+          levels={levels}
+          rotation={rotation}
         />
       ))}
     </Svg>

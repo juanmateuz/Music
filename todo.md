@@ -54,3 +54,7 @@
 
 - [x] Solo queda el ecualizador circular (sin muñeco ni cara), en azul y verde.
 - [x] Tocarlo lo apaga/enciende (se recuerda).
+
+## v1.8 (dic 2026)
+
+- [x] Ecualizador: cada barra sube y baja con objetivos aleatorios a intervalos aleatorios (sube rápido, cae lento); ya no se repite el patrón.
