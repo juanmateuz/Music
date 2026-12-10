@@ -58,3 +58,7 @@
 ## v1.8 (dic 2026)
 
 - [x] Ecualizador: cada barra sube y baja con objetivos aleatorios a intervalos aleatorios (sube rápido, cae lento); ya no se repite el patrón.
+
+## v1.9 (dic 2026)
+
+- [x] Ecualizador más tranquilo: cambios cada 150–320 ms, subida y caída más suaves, giro más lento.

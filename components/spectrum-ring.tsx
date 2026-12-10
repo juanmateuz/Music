@@ -103,13 +103,13 @@ function SpectrumRingBase({ size, active, bounce, colorIndex }: { size: number; 
     for (let index = 0; index < current.length; index += 1) {
       const target = (goal[index] ?? 0) * energy.value;
       const value = current[index] ?? 0;
-      const speed = target > value ? 0.45 : 0.09;
+      const speed = target > value ? 0.28 : 0.055;
       const updated = value + (target - value) * Math.min(1, speed * dt);
       next[index] = updated;
       if (Math.abs(updated - value) > 0.0005) changed = true;
     }
     if (changed) levels.value = next;
-    rotation.value += 0.0016 * dt * energy.value;
+    rotation.value += 0.001 * dt * energy.value;
   }, false);
 
   useEffect(() => {
@@ -117,7 +117,7 @@ function SpectrumRingBase({ size, active, bounce, colorIndex }: { size: number; 
     return () => frame.setActive(false);
   }, [frame]);
 
-  // En JS: objetivos nuevos a intervalos aleatorios (70–160 ms).
+  // En JS: objetivos nuevos a intervalos aleatorios (150–320 ms).
   useEffect(() => {
     energy.value = withTiming(active ? 1 : 0, { duration: active ? 300 : 600 });
     if (!active) {
@@ -127,7 +127,7 @@ function SpectrumRingBase({ size, active, bounce, colorIndex }: { size: number; 
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       targets.value = randomTargets(total, bounce.value);
-      timer = setTimeout(tick, 70 + Math.random() * 90);
+      timer = setTimeout(tick, 150 + Math.random() * 170);
     };
     tick();
     return () => clearTimeout(timer);

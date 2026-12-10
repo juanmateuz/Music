@@ -90,7 +90,7 @@ export default function SettingsScreen() {
               <View style={styles.importCopy}><Text style={styles.importTitle}>Añadir archivos puntuales</Text><Text style={styles.importText}>Importa audio o video desde el selector del teléfono.</Text></View>
               <Pressable onPress={importFiles} style={styles.importButton}><Text style={styles.importButtonText}>Añadir</Text></Pressable>
             </View>
-            <Text style={styles.version}>Mi Música · v1.8 · Reproducción local</Text>
+            <Text style={styles.version}>Mi Música · v1.9 · Reproducción local</Text>
             <View style={{ height: 30 }} />
           </>
         }
