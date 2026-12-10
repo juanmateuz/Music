@@ -15,14 +15,20 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { ScreenContainer } from "@/components/screen-container";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { RhythmBuddy } from "@/components/rhythm-buddy";
+import { naturalCompare } from "@/lib/natural-sort";
+import { clearProgress, getProgress, loadPlaybackMemory, markWatched, saveProgress, usePlaybackMemory } from "@/lib/playback-memory";
 import { PlayingIndicator } from "@/components/playing-indicator";
 import { useColors } from "@/hooks/use-colors";
 import { useAccentTheme } from "@/lib/accent-theme";
@@ -36,7 +42,6 @@ type RepeatMode = "off" | "all" | "one";
 type LibraryView = "all" | "folders";
 const PLAYER_STORAGE_KEY = "nexo-music/player-state";
 const VIDEO_SPEED_STORAGE_KEY = "nexo-music/video-speed";
-const VIDEO_PROGRESS_STORAGE_PREFIX = "nexo-music/video-progress/";
 
 function FolderIcon({ excluded }: { excluded: boolean }) {
   const { palette } = useAccentTheme();
@@ -115,6 +120,7 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle
   const handleFinished = useCallback(() => {
     if (finishHandledRef.current) return;
     finishHandledRef.current = true;
+    markWatched(loadedVideoIdRef.current, true);
     onEnded();
   }, [onEnded]);
   useEventListener(player, "playToEnd", handleFinished);
@@ -155,13 +161,8 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle
 
   const saveVideoPosition = useCallback((position: number) => {
     if (!Number.isFinite(position) || position < 2) return;
-    const storageKey = `${VIDEO_PROGRESS_STORAGE_PREFIX}${loadedVideoIdRef.current}`;
-    const knownDuration = durationRef.current;
-    if (knownDuration > 0 && position >= Math.max(0, knownDuration - 3)) {
-      AsyncStorage.removeItem(storageKey).catch(() => undefined);
-      return;
-    }
-    AsyncStorage.setItem(storageKey, String(Math.floor(position))).catch(() => undefined);
+    // Guarda progreso (para "Continuar viendo"); cerca del final lo marca como visto.
+    saveProgress(loadedVideoIdRef.current, position, durationRef.current);
   }, []);
 
   // Cambio de video sin desmontar: guarda el progreso del anterior y carga el siguiente
@@ -212,9 +213,9 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle
     setResumePosition(null);
     setResumeNotice("");
     let cancelled = false;
-    AsyncStorage.getItem(`${VIDEO_PROGRESS_STORAGE_PREFIX}${videoId}`).then((stored) => {
-      const position = Number(stored);
-      if (!cancelled && Number.isFinite(position) && position >= 2) setResumePosition(position);
+    loadPlaybackMemory().then(() => {
+      const entry = getProgress(videoId);
+      if (!cancelled && entry && entry.position >= 2) setResumePosition(entry.position);
     }).catch(() => undefined).finally(() => {
       if (!cancelled) setResumeLoaded(true);
     });
@@ -265,7 +266,7 @@ const InlineVideo = memo(function InlineVideo({ videoId, source, title, subtitle
     resumeAppliedRef.current = true;
     if (resumePosition === null) return;
     if (resumePosition >= duration - 3) {
-      AsyncStorage.removeItem(`${VIDEO_PROGRESS_STORAGE_PREFIX}${videoId}`).catch(() => undefined);
+      clearProgress(videoId);
       return;
     }
     const position = Math.max(0, Math.min(resumePosition, duration - 1));
@@ -502,6 +503,9 @@ const TrackRow = memo(function TrackRow({
   onDelete,
   orderIndex,
   orderCount,
+  watched = false,
+  progress = 0,
+  onToggleWatched,
   onMove,
 }: {
   item: MediaItem;
@@ -517,6 +521,9 @@ const TrackRow = memo(function TrackRow({
   orderIndex?: number;
   orderCount?: number;
   onMove?: (direction: -1 | 1) => void;
+  watched?: boolean;
+  progress?: number;
+  onToggleWatched?: () => void;
 }) {
   const { palette } = useAccentTheme();
   const translateX = useRef(new Animated.Value(0)).current;
@@ -562,19 +569,22 @@ const TrackRow = memo(function TrackRow({
       </Pressable>
       <Animated.View {...swipeResponder.panHandlers} style={{ transform: [{ translateX }] }}>
         <Pressable
-          accessibilityHint="Desliza hacia la izquierda para eliminar"
+          accessibilityHint="Mantén presionado para marcar como visto. Desliza a la izquierda para eliminar"
           onPress={() => {
             if (swipeOpen.current) animateSwipe(0);
             else onPress();
           }}
+          onLongPress={onToggleWatched}
+          delayLongPress={450}
           style={({ pressed }) => [styles.trackRow, carMode && styles.trackRowCar, active && styles.trackRowActive, pressed && styles.pressed]}
         >
           <View style={[styles.trackArtwork, carMode && styles.trackArtworkCar, { backgroundColor: item.accent }]}> 
             {playing ? <PlayingIndicator color={palette.contrast} /> : <IconSymbol name={item.kind === "video" ? "video.fill" : "music.note"} size={20} color="#10141B" />}
+            {watched ? <View style={styles.watchedBadge}><IconSymbol name="checkmark" size={10} color="#05070D" /></View> : null}
           </View>
           <View style={styles.trackMeta}>
             <Text style={[styles.trackTitle, carMode && styles.trackTitleCar, playing && { color: palette.primary }]} numberOfLines={1}>{item.title}</Text>
-            <Text style={styles.trackArtist} numberOfLines={1}>{item.artist} · {item.folder}</Text>
+            <Text style={styles.trackArtist} numberOfLines={1}>{watched ? "Visto · " : ""}{item.artist} · {item.folder}</Text>
           </View>
           <Text style={[styles.trackDuration, carMode && styles.trackDurationCar]}>{formatDuration(item.duration)}</Text>
           {onMove && orderIndex !== undefined && orderCount !== undefined ? <View style={styles.libraryOrderControls}><Pressable disabled={orderIndex === 0} onPress={() => onMove(-1)} hitSlop={5} style={({ pressed }) => [styles.libraryOrderButton, orderIndex === 0 && styles.disabled, pressed && styles.pressed]}><Text style={styles.libraryOrderButtonText}>↑</Text></Pressable><Pressable disabled={orderIndex === orderCount - 1} onPress={() => onMove(1)} hitSlop={5} style={({ pressed }) => [styles.libraryOrderButton, orderIndex === orderCount - 1 && styles.disabled, pressed && styles.pressed]}><Text style={styles.libraryOrderButtonText}>↓</Text></Pressable></View> : null}
@@ -587,11 +597,119 @@ const TrackRow = memo(function TrackRow({
           <Pressable onPress={onHide} hitSlop={10} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} accessibilityLabel={`Ocultar ${item.title}`}>
             <IconSymbol name="eye.slash" size={17} color="#8490A3" />
           </Pressable>
+          {progress > 0 && !watched ? <View pointerEvents="none" style={styles.rowProgressTrack}><View style={[styles.rowProgressFill, { width: `${Math.round(Math.min(progress, 1) * 100)}%`, backgroundColor: palette.primary }]} /></View> : null}
         </Pressable>
       </Animated.View>
     </View>
   );
-}, (previous, next) => previous.item === next.item && previous.active === next.active && previous.playing === next.playing && previous.favorite === next.favorite && previous.carMode === next.carMode && previous.orderIndex === next.orderIndex && previous.orderCount === next.orderCount);
+}, (previous, next) => previous.item === next.item && previous.active === next.active && previous.playing === next.playing && previous.favorite === next.favorite && previous.carMode === next.carMode && previous.orderIndex === next.orderIndex && previous.orderCount === next.orderCount && previous.watched === next.watched && Math.round((previous.progress ?? 0) * 50) === Math.round((next.progress ?? 0) * 50));
+
+function NowPlayingSheet({
+  visible, onClose, item, playing, position, duration, onSeek, onToggle, onPrevious, onNext,
+  shuffle, onShuffle, repeatMode, onRepeat, favorite, onFavorite, watched, onToggleWatched, queueCount, onOpenQueue, statusText,
+}: {
+  visible: boolean; onClose: () => void; item: MediaItem; playing: boolean; position: number; duration: number;
+  onSeek: (value: number) => void; onToggle: () => void; onPrevious: () => void; onNext: () => void;
+  shuffle: boolean; onShuffle: () => void; repeatMode: RepeatMode; onRepeat: () => void;
+  favorite: boolean; onFavorite: () => void; watched: boolean; onToggleWatched: () => void;
+  queueCount: number; onOpenQueue: () => void; statusText: string;
+}) {
+  const { palette } = useAccentTheme();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const ringSize = Math.min(300, width - 90);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const shown = scrub ?? position;
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={[styles.npScreen, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 18 }]}>
+        <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+          <Defs>
+            <RadialGradient id="npBlue" cx="15%" cy="8%" r="75%">
+              <Stop offset="0" stopColor="#2F7BFF" stopOpacity="0.32" />
+              <Stop offset="1" stopColor="#2F7BFF" stopOpacity="0" />
+            </RadialGradient>
+            <RadialGradient id="npGreen" cx="90%" cy="95%" r="70%">
+              <Stop offset="0" stopColor="#22E08A" stopOpacity="0.22" />
+              <Stop offset="1" stopColor="#22E08A" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#npBlue)" />
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#npGreen)" />
+        </Svg>
+        <View style={styles.npTopBar}>
+          <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Cerrar" style={({ pressed }) => [styles.npRoundButton, pressed && styles.pressed]}>
+            <IconSymbol name="chevron.down" size={26} color="#E6EDF5" />
+          </Pressable>
+          <View style={styles.npTopCopy}>
+            <Text style={styles.npEyebrow}>REPRODUCIENDO</Text>
+            <Text style={styles.npFolder} numberOfLines={1}>{item.folder}</Text>
+          </View>
+          <Pressable onPress={onOpenQueue} hitSlop={12} accessibilityLabel="Abrir cola" style={({ pressed }) => [styles.npRoundButton, pressed && styles.pressed]}>
+            <IconSymbol name="list.bullet" size={20} color="#E6EDF5" />
+            <Text style={styles.npQueueCount}>{queueCount}</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.npRingWrap}>
+          <RhythmBuddy active={playing} seed={item.id} size={ringSize} bare />
+        </View>
+
+        <View style={styles.npInfoRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.npTitle} numberOfLines={2}>{item.title}</Text>
+            <Text style={styles.npArtist} numberOfLines={1}>{item.artist}</Text>
+          </View>
+          <Pressable onPress={onFavorite} hitSlop={10} accessibilityLabel={favorite ? "Quitar de favoritos" : "Añadir a favoritos"} style={({ pressed }) => [styles.npIconButton, pressed && styles.pressed]}>
+            <IconSymbol name={favorite ? "heart.fill" : "heart"} size={26} color={favorite ? "#FB7185" : "#9AA7B8"} />
+          </Pressable>
+        </View>
+
+        <Slider
+          style={styles.npSlider}
+          minimumValue={0}
+          maximumValue={Math.max(duration, 1)}
+          value={Math.min(shown, Math.max(duration, 1))}
+          minimumTrackTintColor={palette.primary}
+          maximumTrackTintColor="#334155"
+          thumbTintColor={palette.primary}
+          onValueChange={setScrub}
+          onSlidingComplete={(value) => { onSeek(value); setScrub(null); }}
+        />
+        <View style={styles.npTimes}>
+          <Text style={styles.npTime}>{formatDuration(shown)}</Text>
+          <Text style={styles.npTime}>-{formatDuration(Math.max(0, duration - shown))}</Text>
+        </View>
+
+        <View style={styles.npControls}>
+          <Pressable onPress={onShuffle} hitSlop={10} accessibilityLabel="Aleatorio" style={({ pressed }) => [styles.npSideButton, pressed && styles.pressed]}>
+            <IconSymbol name="shuffle" size={22} color={shuffle ? palette.primary : "#7C8899"} />
+          </Pressable>
+          <Pressable onPress={onPrevious} hitSlop={10} accessibilityLabel="Anterior" style={({ pressed }) => [styles.npSkipButton, pressed && styles.pressed]}>
+            <IconSymbol name="backward.end.fill" size={34} color="#F2F5F7" />
+          </Pressable>
+          <Pressable onPress={onToggle} accessibilityLabel={playing ? "Pausar" : "Reproducir"} style={({ pressed }) => [styles.npPlayButton, { backgroundColor: palette.primary }, pressed && styles.pressed]}>
+            <IconSymbol name={playing ? "pause.fill" : "play.fill"} size={34} color="#0B1220" />
+          </Pressable>
+          <Pressable onPress={onNext} hitSlop={10} accessibilityLabel="Siguiente" style={({ pressed }) => [styles.npSkipButton, pressed && styles.pressed]}>
+            <IconSymbol name="forward.end.fill" size={34} color="#F2F5F7" />
+          </Pressable>
+          <Pressable onPress={onRepeat} hitSlop={10} accessibilityLabel="Repetir" style={({ pressed }) => [styles.npSideButton, pressed && styles.pressed]}>
+            <IconSymbol name={repeatMode === "one" ? "repeat.1" : "repeat"} size={22} color={repeatMode !== "off" ? palette.primary : "#7C8899"} />
+          </Pressable>
+        </View>
+
+        <View style={styles.npFooter}>
+          <Pressable onPress={onToggleWatched} style={({ pressed }) => [styles.npChip, watched && { borderColor: palette.primary }, pressed && styles.pressed]}>
+            <IconSymbol name={watched ? "checkmark.circle.fill" : "checkmark.circle"} size={17} color={watched ? palette.primary : "#9AA7B8"} />
+            <Text style={[styles.npChipText, watched && { color: palette.primary }]}>{watched ? "Escuchada" : "Marcar escuchada"}</Text>
+          </Pressable>
+          {statusText ? <Text style={styles.npStatus}>{statusText}</Text> : null}
+        </View>
+      </View>
+    </Modal>
+  );
+}
 
 function QueueRow({ item, index, active, onMove, onRemove }: { item: MediaItem; index: number; active: boolean; onMove: (index: number, direction: -1 | 1) => void; onRemove: (id: string) => void }) {
   const { palette } = useAccentTheme();
@@ -753,10 +871,38 @@ export default function HomeScreen() {
     return matchesType && matchesFolder && matchesSearch;
   }).sort((a, b) => {
     if (deferredSortMode === "manual") return 0;
-    if (deferredSortMode === "name") return a.title.localeCompare(b.title, "es");
-    if (deferredSortMode === "duration") return b.duration - a.duration;
-    return (history.indexOf(a.id) < 0 ? 999 : history.indexOf(a.id)) - (history.indexOf(b.id) < 0 ? 999 : history.indexOf(b.id));
+    if (deferredSortMode === "name") return naturalCompare(a.title, b.title);
+    if (deferredSortMode === "duration") return b.duration - a.duration || naturalCompare(a.title, b.title);
+    // Recientes primero; el resto en orden natural (2 antes que 10).
+    const recentA = history.indexOf(a.id);
+    const recentB = history.indexOf(b.id);
+    return (recentA < 0 ? 999 : recentA) - (recentB < 0 ? 999 : recentB) || naturalCompare(a.title, b.title);
   }), [deferredFilter, deferredFolder, deferredSearch, deferredSortMode, history, libraryView, visibleItems]);
+
+  // Progreso guardado y "visto" (se actualiza solo, como máximo cada 5 s mientras suena).
+  const playbackMemory = usePlaybackMemory();
+  const continueItems = useMemo(() => {
+    const byId = new Map(visibleItems.map((item) => [item.id, item]));
+    return Object.entries(playbackMemory.progress)
+      .filter(([id]) => byId.has(id) && !playbackMemory.watched[id])
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .slice(0, 10)
+      .map(([id, entry]) => {
+        const item = byId.get(id)!;
+        const duration = entry.duration || item.duration;
+        return { item, position: entry.position, duration, ratio: duration > 0 ? entry.position / duration : 0 };
+      });
+  }, [playbackMemory, visibleItems]);
+  const progressRatio = useCallback((item: MediaItem) => {
+    const entry = playbackMemory.progress[item.id];
+    if (!entry) return 0;
+    const duration = entry.duration || item.duration;
+    return duration > 0 ? entry.position / duration : 0;
+  }, [playbackMemory]);
+  const toggleWatched = useCallback((item: MediaItem) => {
+    markWatched(item.id, !playbackMemory.watched[item.id]);
+  }, [playbackMemory]);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
 
   const [headerHeight, setHeaderHeight] = useState(0);
   const rowStride = (carMode ? TRACK_ROW_HEIGHT_CAR : TRACK_ROW_HEIGHT) + TRACK_ROW_GAP;
@@ -953,6 +1099,7 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (!status.didJustFinish || !selected || selected.kind !== "audio") return;
+    markWatched(selected.id, true);
     playNext();
   }, [playNext, selected, status.didJustFinish]);
 
@@ -1058,6 +1205,9 @@ export default function HomeScreen() {
             orderIndex={sortMode === "manual" ? index : undefined}
             orderCount={sortMode === "manual" ? tracks.length : undefined}
             onMove={sortMode === "manual" ? (direction) => moveLibraryTrack(item.id, direction) : undefined}
+            watched={Boolean(playbackMemory.watched[item.id])}
+            progress={progressRatio(item)}
+            onToggleWatched={() => toggleWatched(item)}
           />
         )}
         ListHeaderComponent={
@@ -1097,6 +1247,34 @@ export default function HomeScreen() {
             <Text style={styles.scanStatus}>{lastScan}</Text>
             {carMode ? <View style={[styles.carModeBanner, { borderColor: palette.primary }]}><View style={[styles.carModeBannerIcon, { backgroundColor: palette.deep }]}><IconSymbol name="car.fill" size={22} color={palette.primary} /></View><View style={styles.carModeBannerCopy}><Text style={[styles.carModeBannerTitle, { color: palette.primary }]}>MODO COCHE ACTIVO</Text><Text style={styles.carModeBannerText}>Controles grandes y siguiente automático.</Text></View><View style={styles.carModeBannerActions}><Pressable onPress={() => setShowQueue(true)} style={styles.carModeQueueButton}><IconSymbol name="list.bullet" size={15} color={palette.primary} /><Text style={[styles.carModeQueueText, { color: palette.primary }]}>{queueItems.length}</Text></Pressable><Pressable onPress={toggleCarMode} style={[styles.carModeExitButton, { backgroundColor: palette.primary }]}><Text style={styles.carModeExitText}>Salir</Text></Pressable></View></View> : null}
             {!carMode && <>
+            {continueItems.length ? (
+              <View style={styles.continueSection}>
+                <View style={styles.continueHeader}>
+                  <Text style={styles.sectionTitle}>Continuar</Text>
+                  <Text style={styles.continueHint}>Mantén presionado para quitar</Text>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.continueRow}>
+                  {continueItems.map(({ item, position, duration, ratio }) => (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => playItem(item)}
+                      onLongPress={() => clearProgress(item.id)}
+                      accessibilityLabel={`Continuar ${item.title}`}
+                      style={({ pressed }) => [styles.continueCard, pressed && styles.pressed]}
+                    >
+                      <View style={[styles.continueIcon, { backgroundColor: item.accent }]}>
+                        <IconSymbol name={item.kind === "video" ? "video.fill" : "music.note"} size={16} color="#10141B" />
+                      </View>
+                      <Text style={styles.continueTitle} numberOfLines={2}>{item.title}</Text>
+                      <Text style={styles.continueMeta} numberOfLines={1}>
+                        {duration > 0 ? `Quedan ${Math.max(1, Math.round((duration - position) / 60))} min` : `Vas en ${formatDuration(position)}`}
+                      </Text>
+                      <View style={styles.continueTrack}><View style={[styles.continueFill, { width: `${Math.round(Math.min(Math.max(ratio, 0.03), 1) * 100)}%`, backgroundColor: palette.primary }]} /></View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
             <View style={styles.searchBox}><IconSymbol name="magnifyingglass" size={17} color="#8490A3" /><TextInput value={search} onChangeText={setSearch} placeholder="Buscar canción, artista o carpeta" placeholderTextColor="#748196" style={styles.searchInput} returnKeyType="search" /></View>
             <View style={styles.viewModeRow}>
               <Text style={styles.sortLabel}>Mostrar</Text>
@@ -1172,10 +1350,15 @@ export default function HomeScreen() {
               size={carMode ? 60 : 48}
             />
           </View>
-          <View style={styles.nowPlayingCopy}>
+          <Pressable
+            style={styles.nowPlayingCopy}
+            disabled={selected.kind !== "audio"}
+            onPress={() => setNowPlayingOpen(true)}
+            accessibilityLabel="Abrir reproductor a pantalla completa"
+          >
             <Text style={[styles.nowPlayingTitle, carMode && styles.nowPlayingTitleCar]} numberOfLines={1}>{selected.title}</Text>
             <Text style={[styles.nowPlayingMeta, carMode && styles.nowPlayingMetaCar]}>{selected.kind === "video" ? (videoPlaying ? "Reproduciendo video" : "Video en pausa") : isPlaying || status.playing ? (sleepTimerEndsAt ? `Reproduciendo · se apaga ${formatClock(sleepTimerEndsAt)}` : "Reproduciendo") : "En pausa"}</Text>
-          </View>
+          </Pressable>
           {selected.kind === "audio" ? (
             <>
               <View style={[styles.audioMiniActions, carMode && styles.audioMiniActionsCar]}>
@@ -1223,6 +1406,31 @@ export default function HomeScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+      {selected?.kind === "audio" ? (
+        <NowPlayingSheet
+          visible={nowPlayingOpen}
+          onClose={() => setNowPlayingOpen(false)}
+          item={selected}
+          playing={isPlaying || status.playing}
+          position={status.currentTime || 0}
+          duration={status.duration || selected.duration || 0}
+          onSeek={(value) => player.seekTo(value)}
+          onToggle={togglePlayback}
+          onPrevious={() => playRelative(-1)}
+          onNext={() => playRelative(1)}
+          shuffle={shuffle}
+          onShuffle={() => setShuffle((value) => !value)}
+          repeatMode={repeatMode}
+          onRepeat={cycleRepeat}
+          favorite={favorites.includes(selected.id)}
+          onFavorite={() => toggleFavorite(selected.id)}
+          watched={Boolean(playbackMemory.watched[selected.id])}
+          onToggleWatched={() => toggleWatched(selected)}
+          queueCount={queueItems.length}
+          onOpenQueue={() => { setNowPlayingOpen(false); setShowQueue(true); }}
+          statusText={sleepTimerEndsAt ? `Se apaga a las ${formatClock(sleepTimerEndsAt)}` : ""}
+        />
+      ) : null}
       <Modal visible={showQueue} transparent animationType="slide" onRequestClose={() => setShowQueue(false)}><View style={styles.queueBackdrop}><View style={styles.queueSheet}><View style={styles.queueHeader}><View><Text style={styles.queueTitle}>Cola de reproducción</Text><Text style={styles.queueSubtitle}>{queueItems.length} pistas · aquí se reproducen después · arrastra ☰ para ordenar</Text></View><Pressable onPress={() => setShowQueue(false)}><Text style={[styles.closeQueue, { color: palette.primary }]}>Cerrar</Text></Pressable></View><View style={styles.queueModes}><Pressable onPress={() => setShuffle((value) => !value)} style={[styles.queueModeButton, shuffle && { backgroundColor: palette.primary }]}><IconSymbol name="shuffle" size={15} color={shuffle ? "#10141B" : palette.primary} /><Text style={[styles.queueModeText, shuffle && styles.queueModeTextActive, !shuffle && { color: palette.primary }]}>Aleatorio</Text></Pressable><Pressable onPress={cycleRepeat} style={[styles.queueModeButton, repeatMode !== "off" && { backgroundColor: palette.primary }]}><IconSymbol name="repeat" size={15} color={repeatMode !== "off" ? "#10141B" : palette.primary} /><Text style={[styles.queueModeText, repeatMode !== "off" && styles.queueModeTextActive, repeatMode === "off" && { color: palette.primary }]}>{repeatMode === "one" ? "Una" : repeatMode === "all" ? "Todas" : "Repetir"}</Text></Pressable></View><FlatList data={queueItems} keyExtractor={(item) => item.id} renderItem={({ item, index }) => <QueueRow item={item} index={index} active={item.id === selected?.id} onMove={(from, direction) => moveInQueue(queueItems[from].id, direction)} onRemove={removeFromQueue} />} ListEmptyComponent={<Text style={styles.emptyText}>La cola está vacía. Añade pistas con el icono de lista.</Text>} /></View></View></Modal>
     </ScreenContainer>
   );
@@ -1378,6 +1586,42 @@ const styles = StyleSheet.create({
   nowPlaying: { position: "absolute", left: 15, right: 15, bottom: 10, height: 66, borderRadius: 17, backgroundColor: "#273242", borderWidth: 1, borderColor: "#3C4A5D", paddingHorizontal: 9, paddingTop: 7, paddingBottom: 10, flexDirection: "row", alignItems: "center" },
   nowPlayingCar: { height: 88, left: 10, right: 10, borderRadius: 21, paddingHorizontal: 12, paddingVertical: 10 },
   nowPlayingVideo: { minHeight: 64, borderRadius: 17, paddingVertical: 7, flexWrap: "nowrap" },
+  watchedBadge: { position: "absolute", right: -3, bottom: -3, width: 16, height: 16, borderRadius: 8, backgroundColor: "#4ADE80", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#151B24" },
+  rowProgressTrack: { position: "absolute", left: 12, right: 12, bottom: 5, height: 3, borderRadius: 2, backgroundColor: "rgba(148, 163, 184, 0.18)", overflow: "hidden" },
+  rowProgressFill: { height: 3, borderRadius: 2 },
+  continueSection: { marginBottom: 16 },
+  continueHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 10 },
+  continueHint: { color: "#748196", fontSize: 11, fontWeight: "600" },
+  continueRow: { gap: 10, paddingRight: 4 },
+  continueCard: { width: 150, padding: 12, borderRadius: 16, backgroundColor: "#1D2430", borderWidth: 1, borderColor: "#283243" },
+  continueIcon: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center", marginBottom: 9 },
+  continueTitle: { color: "#F2F5F7", fontSize: 13, fontWeight: "800", lineHeight: 17, minHeight: 34 },
+  continueMeta: { color: "#8490A3", fontSize: 11, fontWeight: "600", marginTop: 4, marginBottom: 8 },
+  continueTrack: { height: 4, borderRadius: 2, backgroundColor: "#2B3545", overflow: "hidden" },
+  continueFill: { height: 4, borderRadius: 2 },
+  npScreen: { flex: 1, backgroundColor: "#05070D", paddingHorizontal: 22, overflow: "hidden" },
+  npTopBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  npTopCopy: { flex: 1, alignItems: "center", paddingHorizontal: 10 },
+  npEyebrow: { color: "#7C8899", fontSize: 11, fontWeight: "800", letterSpacing: 2 },
+  npFolder: { color: "#E6EDF5", fontSize: 14, fontWeight: "700", marginTop: 2 },
+  npRoundButton: { minWidth: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.06)", alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 4, paddingHorizontal: 10 },
+  npQueueCount: { color: "#E6EDF5", fontSize: 12, fontWeight: "800" },
+  npRingWrap: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 220 },
+  npInfoRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
+  npTitle: { color: "#F8FAFC", fontSize: 24, fontWeight: "900", letterSpacing: -0.4 },
+  npArtist: { color: "#9AA7B8", fontSize: 15, fontWeight: "600", marginTop: 4 },
+  npIconButton: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  npSlider: { width: "100%", height: 34 },
+  npTimes: { flexDirection: "row", justifyContent: "space-between", marginTop: -4, paddingHorizontal: 4 },
+  npTime: { color: "#7C8899", fontSize: 12, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  npControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 18, marginBottom: 20 },
+  npSideButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  npSkipButton: { width: 58, height: 58, alignItems: "center", justifyContent: "center" },
+  npPlayButton: { width: 78, height: 78, borderRadius: 39, alignItems: "center", justifyContent: "center" },
+  npFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, minHeight: 40 },
+  npChip: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, height: 38, borderRadius: 19, borderWidth: 1, borderColor: "#2B3545" },
+  npChipText: { color: "#9AA7B8", fontSize: 13, fontWeight: "700" },
+  npStatus: { color: "#7C8899", fontSize: 12, fontWeight: "600" },
   nowPlayingBuddy: { marginRight: 9 },
   nowPlayingBuddyCar: { marginRight: 12 },
   nowPlayingArtwork: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center", marginRight: 9 },

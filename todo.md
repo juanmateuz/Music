@@ -62,3 +62,11 @@
 ## v1.9 (dic 2026)
 
 - [x] Ecualizador más tranquilo: cambios cada 150–320 ms, subida y caída más suaves, giro más lento.
+
+## v2.0 (dic 2026)
+
+- [x] "Continuar": tarjetas con lo que quedó a medias (progreso y tiempo restante). Mantener presionado para quitar.
+- [x] Visto/escuchada ✓ automático al terminar; mantener presionada una fila para marcar/desmarcar. Barra de progreso en cada fila.
+- [x] Orden natural de números (2 antes que 10) en Nombre, Duración y Recientes.
+- [x] Reproductor a pantalla completa para música (toca la barra inferior): ecualizador grande, barra de tiempo, aleatorio/repetir, favorito y escuchada.
+- [x] Progreso guardado en una sola memoria (migra el formato anterior).

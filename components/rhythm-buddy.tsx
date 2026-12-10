@@ -32,7 +32,7 @@ function hashTempo(seed: string) {
   return 96 + (Math.abs(hash) % 37); // 96–132 BPM
 }
 
-function RhythmBuddyBase({ active, seed, size = 48 }: { active: boolean; seed: string; size?: number }) {
+function RhythmBuddyBase({ active, seed, size = 48, bare = false }: { active: boolean; seed: string; size?: number; bare?: boolean }) {
   const reduceMotion = useReducedMotion();
   const [enabled, setEnabled] = useState(true);
 
@@ -91,7 +91,7 @@ function RhythmBuddyBase({ active, seed, size = 48 }: { active: boolean; seed: s
       accessibilityRole="switch"
       accessibilityState={{ checked: enabled }}
       accessibilityLabel={enabled ? "Ecualizador encendido. Toca para apagarlo" : "Ecualizador apagado. Toca para encenderlo"}
-      style={[styles.stage, { width: size, height: size, borderRadius: 13 * (size / 48) }, !enabled && styles.stageOff]}
+      style={[styles.stage, bare && styles.stageBare, { width: size, height: size, borderRadius: bare ? size / 2 : 13 * (size / 48) }, !enabled && styles.stageOff]}
     >
       <SpectrumRing size={size} active={running} bounce={bounce} colorIndex={colorIndex} />
     </Pressable>
@@ -102,5 +102,6 @@ export const RhythmBuddy = memo(RhythmBuddyBase);
 
 const styles = StyleSheet.create({
   stage: { backgroundColor: "#05070D", alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 1, borderColor: "#1B2433" },
+  stageBare: { backgroundColor: "transparent", borderWidth: 0 },
   stageOff: { opacity: 0.35 },
 });

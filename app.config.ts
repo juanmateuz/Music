@@ -15,7 +15,7 @@ const env = {
 const config: ExpoConfig = {
   name: env.appName,
   slug: env.appSlug,
-  version: "1.9.0",
+  version: "2.0.0",
   orientation: "default",
   icon: "./assets/images/icon.png",
   scheme: env.scheme,
@@ -32,7 +32,7 @@ const config: ExpoConfig = {
   },
   android: {
     // Súbelo en 1 cada vez que publiques una versión nueva en Play Store.
-    versionCode: 10,
+    versionCode: 11,
     adaptiveIcon: {
       backgroundColor: "#0B1A2E",
       foregroundImage: "./assets/images/android-icon-foreground.png",
